@@ -1,0 +1,6 @@
+{
+  "name": "JARVIS AI Assistant",
+  "description": "Futuristic dark-mode JARVIS AI Assistant HUD with Gemini function calling, voice recognition and speech synthesis, fuzzy app launcher, live system monitor, and persistent local memory vault.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

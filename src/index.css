@@ -1,0 +1,237 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Chakra Petch", sans-serif;
+  --font-sans: "IBM Plex Sans", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+}
+
+:root,
+[data-hud-theme="cyan"] {
+  --hud-bg: #04070d;
+  --hud-radial: rgba(14, 165, 233, 0.16);
+  --hud-grid: rgba(34, 211, 238, 0.035);
+  --hud-panel-top: rgba(9, 18, 32, 0.85);
+  --hud-panel-bot: rgba(5, 11, 21, 0.9);
+  --hud-border: rgba(56, 189, 248, 0.24);
+  --hud-bracket: rgba(34, 211, 238, 0.78);
+  --hud-accent: #22d3ee;
+  --hud-accent-soft: rgba(34, 211, 238, 0.14);
+  --hud-accent-text: #cffafe;
+  --hud-glow: rgba(34, 211, 238, 0.52);
+}
+
+[data-hud-theme="ironman"] {
+  --hud-bg: #0a0404;
+  --hud-radial: rgba(245, 158, 11, 0.17);
+  --hud-grid: rgba(239, 68, 68, 0.045);
+  --hud-panel-top: rgba(28, 10, 10, 0.86);
+  --hud-panel-bot: rgba(16, 6, 6, 0.92);
+  --hud-border: rgba(245, 158, 11, 0.28);
+  --hud-bracket: rgba(251, 191, 36, 0.85);
+  --hud-accent: #f59e0b;
+  --hud-accent-soft: rgba(245, 158, 11, 0.16);
+  --hud-accent-text: #fef3c7;
+  --hud-glow: rgba(245, 158, 11, 0.55);
+}
+
+[data-hud-theme="stealth"] {
+  --hud-bg: #050608;
+  --hud-radial: rgba(148, 163, 184, 0.08);
+  --hud-grid: rgba(148, 163, 184, 0.025);
+  --hud-panel-top: rgba(14, 16, 22, 0.88);
+  --hud-panel-bot: rgba(9, 10, 14, 0.94);
+  --hud-border: rgba(148, 163, 184, 0.2);
+  --hud-bracket: rgba(203, 213, 225, 0.58);
+  --hud-accent: #94a3b8;
+  --hud-accent-soft: rgba(148, 163, 184, 0.14);
+  --hud-accent-text: #f1f5f9;
+  --hud-glow: rgba(148, 163, 184, 0.35);
+}
+
+[data-hud-theme="ultron"] {
+  --hud-bg: #090204;
+  --hud-radial: rgba(239, 68, 68, 0.22);
+  --hud-grid: rgba(220, 38, 38, 0.055);
+  --hud-panel-top: rgba(34, 6, 10, 0.88);
+  --hud-panel-bot: rgba(16, 3, 5, 0.94);
+  --hud-border: rgba(239, 68, 68, 0.36);
+  --hud-bracket: rgba(248, 113, 113, 0.9);
+  --hud-accent: #ef4444;
+  --hud-accent-soft: rgba(239, 68, 68, 0.18);
+  --hud-accent-text: #fee2e2;
+  --hud-glow: rgba(239, 68, 68, 0.65);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: var(--hud-bg);
+    color: #e6f4f9;
+    font-family: var(--font-sans);
+    transition: background-color 280ms ease;
+  }
+
+  body {
+    background-image:
+      radial-gradient(circle at 50% 28%, var(--hud-radial) 0%, rgba(4, 7, 13, 0.45) 42%, var(--hud-bg) 80%),
+      linear-gradient(var(--hud-grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--hud-grid) 1px, transparent 1px);
+    background-size: 100% 100%, 48px 48px, 48px 48px;
+    background-attachment: fixed;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--hud-border) rgba(9, 17, 30, 0.35);
+  }
+}
+
+.hud-panel {
+  position: relative;
+  background: linear-gradient(180deg, var(--hud-panel-top) 0%, var(--hud-panel-bot) 100%);
+  border: 1px solid var(--hud-border);
+  backdrop-filter: blur(12px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 12px 32px rgba(0, 0, 0, 0.5);
+  transition: border-color 240ms ease, background 240ms ease;
+}
+
+.hud-panel::before,
+.hud-panel::after {
+  content: "";
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  pointer-events: none;
+}
+
+.hud-panel::before {
+  top: -1px;
+  left: -1px;
+  border-top: 2px solid var(--hud-bracket);
+  border-left: 2px solid var(--hud-bracket);
+}
+
+.hud-panel::after {
+  bottom: -1px;
+  right: -1px;
+  border-bottom: 2px solid var(--hud-bracket);
+  border-right: 2px solid var(--hud-bracket);
+}
+
+.hud-accent-text {
+  color: var(--hud-accent-text);
+}
+
+.hud-accent-border {
+  border-color: var(--hud-border);
+}
+
+.hud-accent-btn {
+  background-color: var(--hud-accent);
+  color: #060910;
+}
+
+.hud-glow-cyan {
+  text-shadow: 0 0 18px var(--hud-glow);
+}
+
+.hud-grid-subtle {
+  background-image:
+    linear-gradient(var(--hud-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--hud-grid) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+@keyframes boot-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.animate-boot-progress {
+  transform-origin: left center;
+  animation: boot-progress 1.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes faceid-scan {
+  0% {
+    top: 8%;
+    opacity: 0.25;
+  }
+  50% {
+    top: 88%;
+    opacity: 0.95;
+  }
+  100% {
+    top: 8%;
+    opacity: 0.25;
+  }
+}
+
+.animate-faceid-scan {
+  animation: faceid-scan 2.1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-boot-progress {
+    animation: none !important;
+    transform: scaleX(1);
+  }
+  .animate-faceid-scan {
+    animation: none !important;
+    top: 50%;
+    opacity: 0.6;
+  }
+}
+
+/* User-controlled Accessibility Modes */
+html[data-font-scale="large"] {
+  font-size: 112.5%;
+}
+
+html[data-font-scale="xlarge"] {
+  font-size: 125%;
+}
+
+html[data-high-contrast="true"] {
+  --hud-bg: #020306;
+  --hud-border: rgba(255, 255, 255, 0.58);
+  --hud-bracket: #ffffff;
+  --hud-accent-text: #ffffff;
+  --hud-panel-top: rgba(6, 10, 18, 0.96);
+  --hud-panel-bot: rgba(3, 6, 12, 0.98);
+}
+
+html[data-high-contrast="true"] .hud-panel {
+  border-width: 1.5px;
+}
+
+html[data-high-contrast="true"] p,
+html[data-high-contrast="true"] span,
+html[data-high-contrast="true"] li {
+  color: inherit;
+}
+
+html[data-reduced-motion="true"] *,
+html[data-reduced-motion="true"] *::before,
+html[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+:focus-visible {
+  outline: 2px solid var(--hud-accent);
+  outline-offset: 2px;
+}
+
