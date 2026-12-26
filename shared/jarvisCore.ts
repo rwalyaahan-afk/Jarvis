@@ -877,6 +877,29 @@ export function executeToolCall(
       };
     }
 
+    case 'play_video': {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!query) {
+        return { result: { ok: false, error: 'A video search query is required.' }, actions };
+      }
+      actions.push({ type: 'PLAY_VIDEO', query });
+      return {
+        result: {
+          ok: true,
+          status: 'Video playing — command running.',
+          query,
+        },
+        actions,
+      };
+    }
+
+    case 'control_video': {
+      const rawAction = typeof args.action === 'string' ? args.action.toLowerCase() : 'close';
+      const action: 'close' | 'next' = rawAction === 'next' ? 'next' : 'close';
+      actions.push({ type: 'CONTROL_VIDEO', action });
+      return { result: { ok: true, action }, actions };
+    }
+
     default:
       return { result: { ok: false, error: `Unknown tool: ${name}` }, actions };
   }

@@ -1,19 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
+  ArrowLeft,
   Bell,
   Command,
-  Laptop,
-  LayoutDashboard,
-  MessageSquare,
-  Palette,
-  Radio,
+  Play,
   RotateCcw,
   ScanFace,
-  ShieldCheck,
-  Sparkles,
+  SlidersHorizontal,
+  Timer,
   Volume2,
   VolumeX,
-  Wrench,
+  X,
 } from 'lucide-react';
 import {
   DEFAULT_PANEL_STATES,
@@ -49,11 +47,15 @@ import type {
 } from '../shared/types';
 import type { PartOrderSpec, WorkshopProject } from '../shared/workshop';
 import {
-  POWER_PRESETS,
   TACTICAL_PROTOCOLS,
-  type PowerAllocation,
   type TacticalProtocol,
 } from '../shared/intel';
+import {
+  detectVideoCommand,
+  type VideoResult,
+} from '../shared/video';
+import { detectDiagnosticsCommand } from '../shared/selfTest';
+import { matchFastPathCommand } from '../shared/fastPath';
 import type { QuickActionItem } from '../shared/quickActions';
 import {
   createThread,
@@ -75,14 +77,14 @@ import { CommandPalette } from './components/CommandPalette';
 import { DailyChatView } from './components/DailyChatView';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { HousePartyOverlay } from './components/HousePartyOverlay';
-import { IntelView } from './components/IntelView';
 import { MemoryVaultPanel } from './components/MemoryVaultPanel';
-import { QuickActionBar } from './components/QuickActionBar';
 import { QuickLaunchPanel } from './components/QuickLaunchPanel';
 import { RoutinesPanel } from './components/RoutinesPanel';
 import { SystemMonitorPanel } from './components/SystemMonitorPanel';
 import { TimersPanel, type ActiveTimerState } from './components/TimersPanel';
 import { TodoNotesPanel } from './components/TodoNotesPanel';
+import { VideoPlayerStage } from './components/VideoPlayerStage';
+import { SelfTestOverlay } from './components/SelfTestOverlay';
 import { WeatherGeoPanel } from './components/WeatherGeoPanel';
 import { CloudAuthControl } from './components/CloudAuthControl';
 import { DesktopView } from './components/DesktopView';
@@ -195,11 +197,10 @@ function getInitialLabsTab(): LabsTabId {
   return 'maps';
 }
 
-function getInitialWorkspace(): 'hud' | 'chat' | 'intel' | 'workshop' | 'labs' | 'desktop' {
+function getInitialWorkspace(): 'hud' | 'chat' | 'workshop' | 'labs' | 'desktop' {
   if (typeof window === 'undefined') return 'hud';
   const view = new URLSearchParams(window.location.search).get('view');
   if (view === 'workshop') return 'workshop';
-  if (view === 'intel') return 'intel';
   if (view === 'chat') return 'chat';
   if (view === 'labs') return 'labs';
   if (view === 'desktop') return 'desktop';
@@ -221,20 +222,30 @@ export default function App() {
   const [stage, setStage] = useState<'auth' | 'boot' | 'online'>(() =>
     shouldAutostart() ? 'online' : 'auth'
   );
-  const [workspaceMode, setWorkspaceMode] = useState<'hud' | 'chat' | 'intel' | 'workshop' | 'labs' | 'desktop'>(() =>
+  const [workspaceMode, setWorkspaceMode] = useState<'hud' | 'chat' | 'workshop' | 'labs' | 'desktop'>(() =>
     getInitialWorkspace()
   );
   const [desktopInitialSubTab, setDesktopInitialSubTab] = useState<'control' | 'files' | 'bridge' | 'permissions'>('control');
   const [permissionsModalOpen, setPermissionsModalOpen] = useState<boolean>(() =>
     shouldOpenPermissionsFromUrl()
   );
-  const [askPermissionsOnEntry, setAskPermissionsOnEntry] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('jarvis_ask_perms_on_entry');
-      return saved === null ? true : saved === 'true';
-    } catch {
-      return true;
-    }
+  const [askPermissionsOnEntry, setAskPermissionsOnEntry] = useState<boolean>(false);
+  const [extrasOpen, setExtrasOpen] = useState(false);
+  const [selfTestOpen, setSelfTestOpen] = useState(false);
+  const [videoState, setVideoState] = useState<{
+    open: boolean;
+    query: string;
+    results: VideoResult[];
+    activeIndex: number;
+    loading: boolean;
+    error: string | null;
+  }>({
+    open: false,
+    query: '',
+    results: [],
+    activeIndex: 0,
+    loading: false,
+    error: null,
   });
   const [permissions, setPermissions] = useState<Record<PermissionId, PermissionGrantStatus>>(() => ({
     ...DEFAULT_PERMISSIONS,
@@ -254,15 +265,13 @@ export default function App() {
     }
   });
   const [bridgeConnected, setBridgeConnected] = useState(false);
-  const [intelInitialTab, setIntelInitialTab] = useState<'briefing' | 'think' | 'code' | 'suit'>('briefing');
-  const [morningToken, setMorningToken] = useState(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [webSearchEnabled, setWebSearchEnabled] = useState(false);
   const [chatModel, setChatModel] = useState<ChatModelId>(() => {
     try {
-      return sanitizeChatModel(localStorage.getItem('jarvis_chat_model'));
+      return sanitizeChatModel(localStorage.getItem('jarvis_chat_model_v2'));
     } catch {
-      return 'gemini-helium';
+      return 'gemini-3.5-flash-lite';
     }
   });
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
@@ -270,9 +279,6 @@ export default function App() {
   const [accessibilityPrefs, setAccessibilityPrefs] = useState<AccessibilityPrefs>(() =>
     loadAccessibilityPrefs()
   );
-  const [powerAllocation, setPowerAllocation] = useState<PowerAllocation>(() => ({
-    ...POWER_PRESETS[0].allocation,
-  }));
   const [authMethod, setAuthMethod] = useState<AuthMethod>('face');
   const [theme, setTheme] = useState<HudTheme>(() => loadTheme());
   const [persona, setPersona] = useState<PersonaMode>(() => loadPersona());
@@ -382,7 +388,7 @@ export default function App() {
   useEffect(() => saveResponseStyle(responseStyle), [responseStyle]);
   useEffect(() => {
     try {
-      localStorage.setItem('jarvis_chat_model', chatModel);
+      localStorage.setItem('jarvis_chat_model_v2', chatModel);
     } catch {
       // ignore storage errors
     }
@@ -975,6 +981,20 @@ export default function App() {
           case 'REFRESH_WEATHER':
             refreshWeather(action.query).catch(() => {});
             break;
+          case 'PLAY_VIDEO':
+            playVideoInHudRef.current(action.query, false).catch(() => {});
+            break;
+          case 'CONTROL_VIDEO':
+            if (action.action === 'close') {
+              setVideoState((prev) => ({ ...prev, open: false, loading: false }));
+            } else {
+              setVideoState((prev) =>
+                prev.results.length > 1
+                  ? { ...prev, activeIndex: (prev.activeIndex + 1) % prev.results.length }
+                  : prev
+              );
+            }
+            break;
           default:
             break;
         }
@@ -982,6 +1002,8 @@ export default function App() {
     },
     [appendLog, refreshStats, refreshWeather, safeOpenAppTab, sfxEnabled, showToast, theme]
   );
+
+  const playVideoInHudRef = useRef<(query: string, echoChat?: boolean) => Promise<void>>(async () => {});
 
   const sendMessageRef = useRef<
     (
@@ -1111,6 +1133,83 @@ export default function App() {
     [activeThreadId, persona, responseStyle]
   );
 
+  const playVideoInHud = useCallback(
+    async (rawQuery: string, echoChat = true) => {
+      const query = rawQuery.trim();
+      if (!query) return;
+
+      const startReply = `Video playing — command running. Pulling up "${query}" right here in the HUD.`;
+      setWorkspaceMode('hud');
+      setVideoState({
+        open: true,
+        query,
+        results: [],
+        activeIndex: 0,
+        loading: true,
+        error: null,
+      });
+
+      if (echoChat) {
+        updateActiveThreadMessages((prev) => [
+          ...prev,
+          {
+            id: `a_${Date.now()}`,
+            role: 'assistant',
+            text: startReply,
+            timestamp: new Date().toISOString(),
+            toolsCalled: ['play_video'],
+          },
+        ]);
+      }
+
+      speakWithPersona('Video playing — command running.');
+      playHudChime('confirm', sfxEnabled);
+      appendLog({
+        source: 'tool',
+        intent: 'play_video',
+        detail: `Playing "${query}" inside HUD`,
+        status: 'ok',
+      });
+
+      try {
+        const res = await fetch(`/api/video/search?q=${encodeURIComponent(query)}`);
+        const data = (await res.json()) as { results?: VideoResult[]; error?: string };
+        if (!res.ok || !Array.isArray(data.results) || data.results.length === 0) {
+          throw new Error(data.error || `No playable videos found for "${query}".`);
+        }
+
+        const first = data.results[0];
+        setVideoState({
+          open: true,
+          query,
+          results: data.results,
+          activeIndex: 0,
+          loading: false,
+          error: null,
+        });
+        showToast('Video Playing', first.title);
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : 'Unable to load video right now.';
+        setVideoState((prev) => ({
+          ...prev,
+          loading: false,
+          error: errMsg,
+        }));
+        appendLog({
+          source: 'tool',
+          intent: 'play_video_error',
+          detail: errMsg,
+          status: 'warning',
+        });
+      }
+    },
+    [appendLog, sfxEnabled, showToast, speakWithPersona, updateActiveThreadMessages]
+  );
+
+  useEffect(() => {
+    playVideoInHudRef.current = playVideoInHud;
+  }, [playVideoInHud]);
+
   const handleSendMessage = useCallback(
     async (
       text: string,
@@ -1122,6 +1221,140 @@ export default function App() {
       const trimmed = text.trim();
       if (!trimmed) return;
 
+      // Instant fast-path for "run diagnostics" / "self-test" right inside the HUD
+      if (!options?.skipAppendUser && !vision && detectDiagnosticsCommand(trimmed)) {
+        updateActiveThreadMessages(
+          (prev) => [
+            ...prev,
+            {
+              id: `u_${Date.now()}`,
+              role: 'user',
+              text: trimmed,
+              timestamp: new Date().toISOString(),
+              inputMode: mode,
+            },
+            {
+              id: `a_${Date.now() + 1}`,
+              role: 'assistant',
+              text: 'Initiating interactive diagnostic self-test protocol — checking memory, network latency, audio synthesis, and camera/mic permissions.',
+              timestamp: new Date().toISOString(),
+              toolsCalled: ['self_test'],
+            },
+          ],
+          trimmed
+        );
+        playHudChime('protocol', sfxEnabled);
+        setSelfTestOpen(true);
+        appendLog({
+          source: mode === 'voice' ? 'voice' : 'user',
+          intent: 'run_diagnostics',
+          detail: 'Launched interactive diagnostic self-test protocol.',
+          status: 'ok',
+        });
+        return;
+      }
+
+      // Instant fast-path for "play ...", "next video", and "stop video" right inside the HUD
+      if (!options?.skipAppendUser && !vision) {
+        const videoCmd = detectVideoCommand(trimmed);
+        if (videoCmd) {
+          updateActiveThreadMessages(
+            (prev) => [
+              ...prev,
+              {
+                id: `u_${Date.now()}`,
+                role: 'user',
+                text: trimmed,
+                timestamp: new Date().toISOString(),
+                inputMode: mode,
+              },
+            ],
+            trimmed
+          );
+          if (videoCmd.kind === 'play') {
+            await playVideoInHud(videoCmd.query, true);
+            return;
+          }
+          if (videoCmd.kind === 'close') {
+            setVideoState((prev) => ({ ...prev, open: false, loading: false }));
+            const reply = 'Video closed.';
+            updateActiveThreadMessages((prev) => [
+              ...prev,
+              {
+                id: `a_${Date.now()}`,
+                role: 'assistant',
+                text: reply,
+                timestamp: new Date().toISOString(),
+                toolsCalled: ['control_video'],
+              },
+            ]);
+            speakWithPersona(reply);
+            return;
+          }
+          if (videoCmd.kind === 'next') {
+            setVideoState((prev) => {
+              if (!prev.open || prev.results.length <= 1) return prev;
+              const nextIdx = (prev.activeIndex + 1) % prev.results.length;
+              showToast('Next Video', prev.results[nextIdx]?.title || 'Playing next');
+              return { ...prev, activeIndex: nextIdx };
+            });
+            const reply = 'Switching to the next video — command running.';
+            updateActiveThreadMessages((prev) => [
+              ...prev,
+              {
+                id: `a_${Date.now()}`,
+                role: 'assistant',
+                text: reply,
+                timestamp: new Date().toISOString(),
+                toolsCalled: ['control_video'],
+              },
+            ]);
+            speakWithPersona(reply);
+            return;
+          }
+        }
+      }
+
+      // Instant local fast-path for everyday commands (time, date, weather, timers, to-dos, themes)
+      if (!options?.skipAppendUser && !vision) {
+        const fast = matchFastPathCommand(trimmed, { weather, todos });
+        if (fast) {
+          if (fast.actions.length > 0) applyClientActions(fast.actions);
+          updateActiveThreadMessages(
+            (prev) => [
+              ...prev,
+              {
+                id: `u_${Date.now()}`,
+                role: 'user',
+                text: trimmed,
+                timestamp: new Date().toISOString(),
+                inputMode: mode,
+              },
+              {
+                id: `a_${Date.now() + 1}`,
+                role: 'assistant',
+                text: fast.reply,
+                timestamp: new Date().toISOString(),
+                actions: fast.actions,
+                toolsCalled: fast.toolsCalled,
+              },
+            ],
+            trimmed
+          );
+          playHudChime('confirm', sfxEnabled);
+          if (accessibilityPrefs.autoSpeak || mode === 'voice') {
+            speakWithPersona(fast.reply);
+          }
+          appendLog({
+            source: mode === 'voice' ? 'voice' : 'user',
+            intent: fast.toolsCalled[0] || 'fast_path',
+            detail: fast.reply.slice(0, 140),
+            status: 'ok',
+          });
+          return;
+        }
+      }
+
       if (!options?.skipAppendUser && /\b(open workshop|switch to workshop|enter workshop)\b/i.test(trimmed)) {
         setWorkspaceMode('workshop');
         playHudChime('panel_open', sfxEnabled);
@@ -1129,25 +1362,6 @@ export default function App() {
       }
       if (!options?.skipAppendUser && /\b(open chat|focus chat|full screen chat)\b/i.test(trimmed)) {
         setWorkspaceMode('chat');
-        playHudChime('panel_open', sfxEnabled);
-        return;
-      }
-      if (!options?.skipAppendUser && /\b(open intel|open tactical|morning briefing|morning protocol)\b/i.test(trimmed)) {
-        setIntelInitialTab('briefing');
-        setWorkspaceMode('intel');
-        if (/morning/i.test(trimmed)) setMorningToken((n) => n + 1);
-        playHudChime('panel_open', sfxEnabled);
-        return;
-      }
-      if (!options?.skipAppendUser && /\b(open deep think|strategic planner)\b/i.test(trimmed)) {
-        setIntelInitialTab('think');
-        setWorkspaceMode('intel');
-        playHudChime('panel_open', sfxEnabled);
-        return;
-      }
-      if (!options?.skipAppendUser && /\b(open code lab|code sandbox)\b/i.test(trimmed)) {
-        setIntelInitialTab('code');
-        setWorkspaceMode('intel');
         playHudChime('panel_open', sfxEnabled);
         return;
       }
@@ -1179,7 +1393,7 @@ export default function App() {
         options?.overrideHistory ??
         messagesRef.current
           .filter((m): m is ChatTurnMessage & { role: 'user' | 'assistant' } => m.role !== 'error')
-          .slice(-20)
+          .slice(-10)
           .map((m) => ({ role: m.role, text: m.text }));
 
       try {
@@ -1300,7 +1514,7 @@ export default function App() {
     const priorHistory = current
       .slice(0, lastUserIdx)
       .filter((m): m is ChatTurnMessage & { role: 'user' | 'assistant' } => m.role !== 'error')
-      .slice(-20)
+      .slice(-10)
       .map((m) => ({ role: m.role, text: m.text }));
     updateActiveThreadMessages(() => current.slice(0, lastUserIdx + 1));
     handleSendMessage(lastUser.text, 'text', undefined, undefined, {
@@ -1318,7 +1532,7 @@ export default function App() {
       const prior = current.slice(0, idx);
       const priorHistory = prior
         .filter((m): m is ChatTurnMessage & { role: 'user' | 'assistant' } => m.role !== 'error')
-        .slice(-20)
+        .slice(-10)
         .map((m) => ({ role: m.role, text: m.text }));
       updateActiveThreadMessages(() => prior);
       handleSendMessage(nextText, 'text', undefined, undefined, {
@@ -1356,10 +1570,6 @@ export default function App() {
   const handleRunProtocol = useCallback(
     (protocol: TacticalProtocol) => {
       if (protocol.theme) setTheme(protocol.theme);
-      if (protocol.powerPreset) {
-        const preset = POWER_PRESETS.find((p) => p.id === protocol.powerPreset);
-        if (preset) setPowerAllocation({ ...preset.allocation });
-      }
       playHudChime(protocol.actionType === 'house_party' ? 'house_party' : 'protocol', sfxEnabled);
       appendLog({
         source: 'system',
@@ -1369,68 +1579,26 @@ export default function App() {
       });
 
       if (protocol.actionType === 'morning_briefing') {
-        setIntelInitialTab('briefing');
-        setWorkspaceMode('intel');
-        setMorningToken((n) => n + 1);
-        showToast('Morning Protocol', 'Fetching weather, tasks & live web briefing.');
+        setWorkspaceMode('hud');
+        refreshWeather().catch(() => {});
+        playVideoInHud('morning chill lofi beats', true).catch(() => {});
       } else if (protocol.actionType === 'house_party') {
         prePartyThemeRef.current = theme;
         setHousePartyActive(true);
       } else if (protocol.actionType === 'deep_work') {
-        handleStartTimerPreset('Deep Work Fortress', 25 * 60, 'pomodoro');
-        setPanelStates((prev) => ({ ...prev, timers: 'open', todos: 'open', diagnostics: 'minimized' }));
+        handleStartTimerPreset('Deep Work Focus', 25 * 60, 'pomodoro');
         setWorkspaceMode('hud');
-        speakWithPersona('Deep Work Fortress engaged. Twenty-five minute timer running, sir.');
+        speakWithPersona('Focus mode engaged. Twenty-five minute timer running.');
       } else if (protocol.actionType === 'clean_slate') {
-        setPanelStates((prev) => ({
-          ...prev,
-          log: 'minimized',
-          routines: 'minimized',
-          diagnostics: 'minimized',
-        }));
-        showToast('Clean Slate', 'Secondary panels minimized.');
+        setVideoState((prev) => ({ ...prev, open: false }));
+        setExtrasOpen(false);
+        showToast('Clean Slate', 'HUD cleared and ready.');
       } else {
         showToast(protocol.label, protocol.subtitle);
-        speakWithPersona(`${protocol.label} engaged, sir.`);
+        speakWithPersona(`${protocol.label} engaged.`);
       }
     },
-    [appendLog, handleStartTimerPreset, sfxEnabled, showToast, speakWithPersona, theme]
-  );
-
-  const handleExecuteQuickAction = useCallback(
-    (action: QuickActionItem) => {
-      if (action.kind === 'protocol') {
-        const proto = TACTICAL_PROTOCOLS.find((p) => p.id === action.target);
-        if (proto) handleRunProtocol(proto);
-        return;
-      }
-      if (action.kind === 'workspace') {
-        if (action.target === 'intel' || action.target === 'workshop' || action.target === 'hud') {
-          setWorkspaceMode(action.target);
-          playHudChime('panel_open', sfxEnabled);
-        }
-        return;
-      }
-      if (action.kind === 'utility') {
-        if (action.target === 'toggle_web') {
-          setWebSearchEnabled((prev) => {
-            const next = !prev;
-            showToast('Live Web Grounding', next ? 'Enabled for chat.' : 'Disabled.');
-            playHudChime(next ? 'confirm' : 'panel_close', sfxEnabled);
-            return next;
-          });
-        } else if (action.target === 'open_palette') {
-          setPaletteOpen(true);
-          playHudChime('panel_open', sfxEnabled);
-        }
-        return;
-      }
-      if (action.kind === 'prompt') {
-        playHudChime('command', sfxEnabled);
-        handleSendMessage(action.target, 'text').catch(() => {});
-      }
-    },
-    [handleRunProtocol, handleSendMessage, sfxEnabled, showToast]
+    [appendLog, handleStartTimerPreset, playVideoInHud, refreshWeather, sfxEnabled, showToast, speakWithPersona, theme]
   );
 
   const handleExportBackup = useCallback(() => {
@@ -1530,9 +1698,6 @@ export default function App() {
           method={authMethod}
           onComplete={() => {
             setStage('online');
-            if (askPermissionsOnEntry) {
-              setPermissionsModalOpen(true);
-            }
             playHudChime('unlock', sfxEnabled);
             appendLog({
               source: 'system',
@@ -1540,7 +1705,7 @@ export default function App() {
               detail: `All systems online (authenticated via ${authMethod}).`,
               status: 'ok',
             });
-            speakWithPersona('All systems are online. Good to see you, sir.');
+            speakWithPersona('Ready whenever you are. Just ask me to play a video or help out.');
           }}
         />
       )}
@@ -1557,6 +1722,20 @@ export default function App() {
           setPermissionsModalOpen(false);
         }}
         onClose={() => setPermissionsModalOpen(false)}
+      />
+
+      <SelfTestOverlay
+        open={selfTestOpen}
+        onClose={() => setSelfTestOpen(false)}
+        onSpeak={(text) => speakWithPersona(text)}
+        onCompleteLog={(summary) =>
+          appendLog({
+            source: 'system',
+            intent: 'self_test_complete',
+            detail: summary,
+            status: 'ok',
+          })
+        }
       />
 
       {housePartyActive && (
@@ -1608,264 +1787,312 @@ export default function App() {
         </div>
       )}
 
-      {/* Top HUD Status & Navigation Ribbon */}
-      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#04070D]/88 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2 px-4 py-2.5 lg:px-6">
-          <div className="flex items-center gap-2.5">
-            <span className="font-display text-lg font-bold tracking-[0.16em] hud-accent-text hud-glow-cyan whitespace-nowrap shrink-0">
-              JARVIS
-            </span>
-            <span
-              className={`hidden 2xl:inline font-mono text-[11px] tracking-wider whitespace-nowrap shrink-0 ${
-                stage === 'online' ? 'text-emerald-300' : 'text-amber-300'
-              }`}
-            >
-              {stage === 'online' ? '● ONLINE' : '● LOCKED'}
-            </span>
-
-            {/* Workspace Mode Switcher: HUD vs Chat vs Intel vs Workshop */}
-            <nav aria-label="Workspace switcher" className="ml-1 flex items-center gap-0.5 rounded border border-white/15 bg-slate-950/80 p-0.5">
+      {/* Calm, Minimal Top HUD Header */}
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#04070D]/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-[1380px] items-center justify-between gap-3 px-4 py-3 lg:px-6">
+          <div className="flex items-center gap-3">
+            {workspaceMode !== 'hud' && (
               <button
                 type="button"
                 onClick={() => {
                   setWorkspaceMode('hud');
                   playHudChime('ping', sfxEnabled);
                 }}
-                aria-pressed={workspaceMode === 'hud'}
-                className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  workspaceMode === 'hud'
-                    ? 'hud-accent-btn font-semibold'
-                    : 'text-slate-400 hover:text-white'
-                }`}
+                aria-label="Back to HUD"
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-white/15 bg-white/5 px-2.5 text-xs text-slate-200 hover:bg-white/15"
               >
-                <LayoutDashboard className="h-3 w-3" />
+                <ArrowLeft className="h-3.5 w-3.5" />
                 HUD
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkspaceMode('chat');
-                  playHudChime('panel_open', sfxEnabled);
-                }}
-                aria-pressed={workspaceMode === 'chat'}
-                className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  workspaceMode === 'chat'
-                    ? 'bg-[#00f0ff] text-[#060a0f] font-semibold'
-                    : 'text-slate-400 hover:text-white'
+            )}
+            <span className="font-display text-lg font-bold tracking-[0.2em] hud-accent-text hud-glow-cyan whitespace-nowrap">
+              JARVIS
+            </span>
+            <span
+              className={`hidden sm:inline-flex items-center gap-1.5 font-mono text-[11px] tracking-wider whitespace-nowrap ${
+                stage === 'online' ? 'text-emerald-300' : 'text-amber-300'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  stage === 'online' ? 'bg-emerald-400' : 'bg-amber-400'
                 }`}
-              >
-                <MessageSquare className="h-3 w-3" />
-                Chat
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkspaceMode('intel');
-                  playHudChime('panel_open', sfxEnabled);
-                }}
-                aria-pressed={workspaceMode === 'intel'}
-                className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  workspaceMode === 'intel'
-                    ? 'bg-[#00f0ff] text-[#060a0f] font-semibold'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Radio className="h-3 w-3" />
-                Intel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkspaceMode('workshop');
-                  playHudChime('panel_open', sfxEnabled);
-                }}
-                aria-pressed={workspaceMode === 'workshop'}
-                className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  workspaceMode === 'workshop'
-                    ? 'bg-[#00f0ff] text-[#060a0f] font-semibold'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Wrench className="h-3 w-3" />
-                Workshop
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkspaceMode('labs');
-                  playHudChime('panel_open', sfxEnabled);
-                }}
-                aria-pressed={workspaceMode === 'labs'}
-                className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  workspaceMode === 'labs'
-                    ? 'bg-[#ffb020] text-[#060a0f] font-semibold'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Sparkles className="h-3 w-3" />
-                Labs
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkspaceMode('desktop');
-                  playHudChime('panel_open', sfxEnabled);
-                }}
-                aria-pressed={workspaceMode === 'desktop'}
-                className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  workspaceMode === 'desktop'
-                    ? 'bg-[#00f0ff] text-[#060a0f] font-semibold'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Laptop className="h-3 w-3" />
-                Desktop
-              </button>
-            </nav>
+              />
+              {stage === 'online' ? 'ONLINE' : 'LOCKED'}
+            </span>
           </div>
 
-          <div className="flex items-center gap-2 font-mono text-xs tabular-nums">
-            <span className="font-semibold hud-accent-text whitespace-nowrap" data-testid="live-clock">
+          <div className="hidden md:flex items-center gap-2 font-mono text-xs tabular-nums text-slate-300">
+            <span className="font-semibold hud-accent-text" data-testid="live-clock">
               {clockString}
             </span>
-            <span className="hidden 2xl:inline text-slate-400" aria-hidden="true">·</span>
-            <span className="hidden 2xl:inline text-slate-400 whitespace-nowrap">{dateString}</span>
+            <span className="text-slate-600" aria-hidden="true">·</span>
+            <span className="text-slate-400">{dateString}</span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Theme Switcher */}
-            <div className="flex items-center gap-1 rounded border border-white/15 bg-slate-950/75 p-0.5">
-              <Palette className="ml-1.5 h-3 w-3 text-slate-400" />
-              {(['cyan', 'ironman', 'stealth', 'ultron'] as HudTheme[]).map((t) => (
+            {/* Subtle Theme Color Dots */}
+            <div className="hidden sm:flex items-center gap-1.5 rounded-md border border-white/10 bg-slate-950/70 px-2 py-1.5">
+              {(
+                [
+                  { id: 'cyan', swatch: 'bg-[#00f0ff]', label: 'Cyan theme' },
+                  { id: 'ironman', swatch: 'bg-[#f59e0b]', label: 'Iron Man theme' },
+                  { id: 'stealth', swatch: 'bg-slate-400', label: 'Stealth theme' },
+                  { id: 'ultron', swatch: 'bg-rose-500', label: 'Ultron theme' },
+                ] as const
+              ).map((t) => (
                 <button
-                  key={t}
+                  key={t.id}
                   type="button"
                   onClick={() => {
-                    setTheme(t);
+                    setTheme(t.id);
                     playHudChime('ping', sfxEnabled);
-                    appendLog({
-                      source: 'user',
-                      intent: 'set_theme',
-                      detail: `Theme switched to ${THEME_LABELS[t]}`,
-                      status: 'ok',
-                    });
                   }}
-                  aria-pressed={theme === t}
-                  className={`rounded px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    theme === t
-                      ? 'hud-accent-btn font-semibold'
-                      : 'text-slate-400 hover:text-white'
+                  aria-label={t.label}
+                  aria-pressed={theme === t.id}
+                  className={`h-3.5 w-3.5 rounded-full transition-transform ${t.swatch} ${
+                    theme === t.id ? 'scale-110 ring-2 ring-white/80' : 'opacity-50 hover:opacity-100'
                   }`}
-                >
-                  {t === 'cyan'
-                    ? 'Cyan'
-                    : t === 'ironman'
-                      ? 'Iron Man'
-                      : t === 'ultron'
-                        ? 'Ultron'
-                        : 'Stealth'}
-                </button>
+                />
               ))}
             </div>
 
             <button
               type="button"
-              onClick={() => setPaletteOpen(true)}
-              aria-label="Open Command Palette"
-              title="Command Palette (Ctrl+K)"
-              className="inline-flex h-7 items-center gap-1 rounded border border-[#00f0ff]/35 bg-[#00f0ff]/10 px-2 text-[11px] font-mono text-[#00f0ff] hover:bg-[#00f0ff]/20 whitespace-nowrap shrink-0"
-            >
-              <Command className="h-3 w-3" />
-              K
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSfxEnabled((prev) => !prev)}
-              aria-pressed={sfxEnabled}
-              aria-label={sfxEnabled ? 'Disable sci-fi sound effects' : 'Enable sci-fi sound effects'}
-              className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-[11px] transition-colors whitespace-nowrap shrink-0 ${
-                sfxEnabled
-                  ? 'border-white/20 bg-slate-950/70 hud-accent-text hover:bg-white/10'
-                  : 'border-white/10 bg-slate-950/50 text-slate-500 hover:text-slate-300'
+              onClick={() => voice.setMuted(!voice.muted)}
+              aria-pressed={voice.muted}
+              aria-label={voice.muted ? 'Unmute JARVIS voice' : 'Mute JARVIS voice'}
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-md border transition-colors ${
+                voice.muted
+                  ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                  : 'border-white/15 bg-slate-950/70 hud-accent-text hover:bg-white/10'
               }`}
             >
-              {sfxEnabled ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
-              SFX
-            </button>
-
-            <AccessibilityMenu
-              prefs={accessibilityPrefs}
-              onChange={(next) => {
-                setAccessibilityPrefs(next);
-                playHudChime('ping', sfxEnabled);
-              }}
-            />
-
-            <CloudAuthControl
-              memories={memories}
-              todos={todos}
-              threads={threads}
-              onApplyCloudWorkspace={(cloud) => {
-                setMemories(cloud.memories);
-                setTodos(cloud.todos);
-                if (cloud.threads.length > 0) {
-                  setThreads(cloud.threads);
-                  setActiveThreadId(cloud.threads[0].id);
-                }
-              }}
-              onToast={showToast}
-            />
-
-            <button
-              type="button"
-              onClick={() => setPermissionsModalOpen(true)}
-              aria-label="Laptop Permissions"
-              title="Laptop Access & Permissions"
-              className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#00f0ff]/35 bg-[#00f0ff]/10 text-[#00f0ff] hover:bg-[#00f0ff]/20 shrink-0"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
+              {voice.muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
             </button>
 
             <button
               type="button"
-              onClick={() => setStage('auth')}
-              aria-label="Lock and replay Face ID verification"
-              className="inline-flex h-7 items-center gap-1 rounded border border-white/15 bg-slate-950/70 px-2 text-[11px] text-slate-300 hover:bg-white/10 whitespace-nowrap shrink-0"
+              onClick={() => setExtrasOpen(true)}
+              aria-label="Open extras drawer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-white/15 bg-slate-950/70 px-3 text-xs font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white whitespace-nowrap"
             >
-              <ScanFace className="h-3 w-3" />
-              Face ID
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              More
             </button>
           </div>
         </div>
+      </header>
 
-        {/* Restore Closed Panels Bar */}
-        {hiddenPanels.length > 0 && (
-          <div className="border-t border-white/10 bg-slate-950/60 px-4 py-1.5 lg:px-6">
-            <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-2 text-[11px]">
-              <span className="text-slate-400">Closed panels:</span>
-              {hiddenPanels.map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => handlePanelStateChange(id, 'open')}
-                  className="inline-flex items-center gap-1 rounded border border-white/20 bg-white/5 px-2 py-0.5 hud-accent-text hover:bg-white/15"
-                >
-                  <RotateCcw className="h-2.5 w-2.5" />
-                  {PANEL_LABELS[id]}
-                </button>
-              ))}
+      {/* Slide-Over Extras Drawer (keeps the main HUD uncluttered) */}
+      {extrasOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="More tools and settings"
+        >
+          <button
+            type="button"
+            aria-label="Close extras drawer backdrop"
+            onClick={() => setExtrasOpen(false)}
+            className="flex-1 cursor-default"
+          />
+          <aside className="flex h-full w-full max-w-md flex-col border-l border-white/15 bg-[#060B14] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+              <div>
+                <h2 className="font-display text-sm font-semibold tracking-wider text-white">
+                  Extras & Settings
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Optional tools — tucked away so your HUD stays calm.
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setPanelStates({ ...DEFAULT_PANEL_STATES })}
-                className="ml-auto text-slate-400 hover:text-white"
+                onClick={() => setExtrasOpen(false)}
+                aria-label="Close extras drawer"
+                className="rounded-md border border-white/15 p-1.5 text-slate-300 hover:bg-white/10 hover:text-white"
               >
-                Restore All
+                <X className="h-4 w-4" />
               </button>
             </div>
-          </div>
-        )}
-      </header>
+
+            <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+              {/* Quick Actions & Preferences */}
+              <div className="space-y-2.5">
+                <h3 className="font-mono text-[11px] uppercase tracking-wider text-slate-400">
+                  Preferences
+                </h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSfxEnabled((prev) => !prev)}
+                    aria-pressed={sfxEnabled}
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs ${
+                      sfxEnabled
+                        ? 'border-white/25 bg-white/10 hud-accent-text'
+                        : 'border-white/10 bg-slate-950/60 text-slate-400'
+                    }`}
+                  >
+                    {sfxEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+                    UI Sounds: {sfxEnabled ? 'On' : 'Off'}
+                  </button>
+                  <AccessibilityMenu
+                    prefs={accessibilityPrefs}
+                    onChange={(next) => {
+                      setAccessibilityPrefs(next);
+                      playHudChime('ping', sfxEnabled);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExtrasOpen(false);
+                      setPaletteOpen(true);
+                    }}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-white/15 bg-slate-950/60 px-2.5 text-xs text-slate-200 hover:bg-white/10"
+                  >
+                    <Command className="h-3.5 w-3.5" />
+                    Command Palette
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExtrasOpen(false);
+                      setStage('auth');
+                    }}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-white/15 bg-slate-950/60 px-2.5 text-xs text-slate-200 hover:bg-white/10"
+                  >
+                    <ScanFace className="h-3.5 w-3.5" />
+                    Lock HUD
+                  </button>
+                </div>
+                <CloudAuthControl
+                  memories={memories}
+                  todos={todos}
+                  threads={threads}
+                  onApplyCloudWorkspace={(cloud) => {
+                    setMemories(cloud.memories);
+                    setTodos(cloud.todos);
+                    if (cloud.threads.length > 0) {
+                      setThreads(cloud.threads);
+                      setActiveThreadId(cloud.threads[0].id);
+                    }
+                  }}
+                  onToast={showToast}
+                />
+              </div>
+
+              {/* Optional Views */}
+              <div className="space-y-2">
+                <h3 className="font-mono text-[11px] uppercase tracking-wider text-slate-400">
+                  Optional Views
+                </h3>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { id: 'chat', label: 'Full Chat' },
+                      { id: 'workshop', label: '3D Workshop' },
+                      { id: 'labs', label: 'AI Labs' },
+                      { id: 'desktop', label: 'Desktop ZIP & Bridge' },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setWorkspaceMode(item.id);
+                        setExtrasOpen(false);
+                        playHudChime('panel_open', sfxEnabled);
+                      }}
+                      className="rounded-md border border-white/15 bg-white/5 px-3 py-2 text-left text-xs font-medium text-slate-200 hover:border-white/30 hover:bg-white/10"
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Tucked-away HUD widgets */}
+              <SystemMonitorPanel
+                stats={systemStats}
+                state={panelStates.system}
+                onStateChange={handlePanelStateChange}
+                onRefresh={() => refreshStats().catch(() => {})}
+              />
+              <QuickLaunchPanel
+                apps={apps}
+                state={panelStates.apps}
+                onStateChange={handlePanelStateChange}
+                onAddApp={(name, url, aliasesRaw) => {
+                  const safeUrl = sanitizeExternalUrl(url);
+                  if (!safeUrl) return { ok: false, error: 'Invalid http/https URL.' };
+                  const aliases = aliasesRaw
+                    .split(',')
+                    .map((s) => s.trim().toLowerCase())
+                    .filter(Boolean);
+                  const entry: AppEntry = {
+                    id: normalizeKey(name) || `custom_${Date.now()}`,
+                    name: name.trim(),
+                    url: safeUrl,
+                    aliases: Array.from(new Set([name.trim().toLowerCase(), ...aliases])),
+                    category: 'Custom',
+                    isCustom: true,
+                  };
+                  setApps((prev) => [...prev.filter((a) => a.id !== entry.id), entry]);
+                  return { ok: true };
+                }}
+                onRemoveApp={(id) => setApps((prev) => prev.filter((a) => a.id !== id))}
+                onAppLaunched={(app) =>
+                  appendLog({ source: 'user', intent: 'launch_app', detail: `Opened ${app.name}`, status: 'ok' })
+                }
+              />
+              <MemoryVaultPanel
+                memories={memories}
+                state={panelStates.memory}
+                onStateChange={handlePanelStateChange}
+                onSaveMemory={(k, v) => {
+                  const secretCheck = detectSensitiveSecret(k, v);
+                  if (secretCheck.blocked) {
+                    showToast('Secret Blocked', secretCheck.reason || 'Credentials cannot be saved in plain text.');
+                    return;
+                  }
+                  const res = upsertMemory(memories, k, v);
+                  setMemories(res.memories);
+                }}
+                onDeleteMemory={(k) => setMemories((prev) => deleteMemoryByKey(prev, k).memories)}
+                onClearAll={() => setMemories([])}
+              />
+              <RoutinesPanel
+                routines={routines}
+                state={panelStates.routines}
+                onStateChange={handlePanelStateChange}
+                onRunRoutine={handleRunRoutine}
+                onAddRoutine={(r) => {
+                  const created: RoutineEntry = {
+                    ...r,
+                    id: normalizeKey(r.name) || `routine_${Date.now()}`,
+                    isBuiltIn: false,
+                  };
+                  setRoutines((prev) => [...prev, created]);
+                }}
+                onDeleteRoutine={(id) => setRoutines((prev) => prev.filter((r) => r.id !== id))}
+              />
+              <ActivityLogPanel
+                logs={logs}
+                state={panelStates.log}
+                onStateChange={handlePanelStateChange}
+                onClearLogs={() => setLogs([])}
+              />
+              <DiagnosticsPanel
+                state={panelStates.diagnostics}
+                onStateChange={handlePanelStateChange}
+              />
+            </div>
+          </aside>
+        </div>
+      )}
 
       {/* Command Palette Overlay (Ctrl/Cmd+K) */}
       <CommandPalette
@@ -1989,294 +2216,197 @@ export default function App() {
           onOpenPermissionsModal={() => setPermissionsModalOpen(true)}
           onToast={showToast}
         />
-      ) : workspaceMode === 'intel' ? (
-        <IntelView
-          weather={weather}
-          openTodosCount={todos.filter((t) => !t.done).length}
-          sfxEnabled={sfxEnabled}
-          initialTab={intelInitialTab}
-          autoRunMorningToken={morningToken}
-          powerAllocation={powerAllocation}
-          onChangePowerAllocation={setPowerAllocation}
-          onSpeak={(text) => speakWithPersona(text)}
-          onAddTodos={(items) => {
-            const added: TodoItem[] = items.map((text, idx) => ({
-              id: `todo_${Date.now()}_${idx}`,
-              text,
-              done: false,
-              createdAt: new Date().toISOString(),
-            }));
-            setTodos((prev) => [...added, ...prev]);
-            showToast('Tasks Added', `${added.length} strategic steps added to To-Do Notes.`);
-          }}
-          onRunProtocol={handleRunProtocol}
-          onToast={showToast}
-        />
       ) : (
-      <main id="main-workspace" className="mx-auto max-w-[1600px] space-y-4 px-4 py-4 lg:px-6">
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[324px_minmax(0,1fr)_332px]">
-        {/* Left Telemetry & Apps Column */}
-        <div className="space-y-4">
-          <SystemMonitorPanel
-            stats={systemStats}
-            state={panelStates.system}
-            onStateChange={handlePanelStateChange}
-            onRefresh={() => refreshStats().catch(() => {})}
-          />
-          <WeatherGeoPanel
-            weather={weather}
-            loading={weatherLoading}
-            error={weatherError}
-            state={panelStates.weather}
-            onStateChange={handlePanelStateChange}
-            onRefreshCurrent={() => refreshWeather().catch(() => {})}
-            onSearchCity={(city) => refreshWeather(city).catch(() => {})}
-          />
-          <QuickLaunchPanel
-            apps={apps}
-            state={panelStates.apps}
-            onStateChange={handlePanelStateChange}
-            onAddApp={(name, url, aliasesRaw) => {
-              const safeUrl = sanitizeExternalUrl(url);
-              if (!safeUrl) return { ok: false, error: 'Invalid http/https URL.' };
-              const aliases = aliasesRaw
-                .split(',')
-                .map((s) => s.trim().toLowerCase())
-                .filter(Boolean);
-              const entry: AppEntry = {
-                id: normalizeKey(name) || `custom_${Date.now()}`,
-                name: name.trim(),
-                url: safeUrl,
-                aliases: Array.from(new Set([name.trim().toLowerCase(), ...aliases])),
-                category: 'Custom',
-                isCustom: true,
-              };
-              setApps((prev) => [...prev.filter((a) => a.id !== entry.id), entry]);
-              appendLog({
-                source: 'user',
-                intent: 'add_app_alias',
-                detail: `Saved shortcut ${entry.name} (${entry.url})`,
-                status: 'ok',
-              });
-              return { ok: true };
-            }}
-            onRemoveApp={(id) => {
-              setApps((prev) => prev.filter((a) => a.id !== id));
-              appendLog({
-                source: 'user',
-                intent: 'remove_app_alias',
-                detail: `Removed shortcut ${id}`,
-                status: 'ok',
-              });
-            }}
-            onAppLaunched={(app) =>
-              appendLog({
-                source: 'user',
-                intent: 'launch_app',
-                detail: `Opened ${app.name}`,
-                status: 'ok',
-              })
-            }
-          />
-        </div>
+      <main id="main-workspace" className="mx-auto max-w-[1380px] px-4 py-5 lg:px-6">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_316px]">
+          {/* Primary Tea-in-Hand HUD Canvas: Video Stage + Arc Reactor + Chat */}
+          <div className="space-y-4 min-w-0">
+            {videoState.open && (
+              <VideoPlayerStage
+                query={videoState.query}
+                results={videoState.results}
+                activeIndex={videoState.activeIndex}
+                loading={videoState.loading}
+                error={videoState.error}
+                onSelectIndex={(idx) =>
+                  setVideoState((prev) => ({ ...prev, activeIndex: idx }))
+                }
+                onNext={() =>
+                  setVideoState((prev) =>
+                    prev.results.length > 1
+                      ? { ...prev, activeIndex: (prev.activeIndex + 1) % prev.results.length }
+                      : prev
+                  )
+                }
+                onClose={() =>
+                  setVideoState((prev) => ({ ...prev, open: false, loading: false }))
+                }
+              />
+            )}
 
-        {/* Center Arc Reactor, Command Console, Routines & Log */}
-        <div className="space-y-4">
-          <div className="hud-panel flex flex-col items-center justify-center rounded-md py-5 px-4">
-            <ArcReactorVisualizer
-              mode={reactorMode}
-              audioLevel={voice.audioLevel}
-              theme={theme}
-              size={208}
-              onCoreClick={() => {
-                if (voice.isListening) voice.stopListening();
-                else voice.startListening({ continuous: false, wakeWord: false });
-              }}
-            />
-            <p className="mt-1.5 text-center text-xs text-slate-400">
-              Click the arc core to speak · Theme: {THEME_LABELS[theme]}
-            </p>
-            <QuickActionBar
-              actions={quickActions}
-              sfxEnabled={sfxEnabled}
-              sfxVolume={sfxVolume}
+            <div className="hud-panel flex flex-col items-center justify-center rounded-lg px-5 py-5">
+              <ArcReactorVisualizer
+                mode={reactorMode}
+                audioLevel={voice.audioLevel}
+                theme={theme}
+                size={videoState.open ? 112 : 168}
+                onCoreClick={() => {
+                  if (voice.isListening) voice.stopListening();
+                  else voice.startListening({ continuous: false, wakeWord: false });
+                }}
+              />
+              <p className="mt-2 text-center text-xs text-slate-400">
+                {videoState.open
+                  ? 'Video active inside your HUD — ask for another video or tap to talk.'
+                  : 'Tap the core to speak — or just ask me to play a video right here.'}
+              </p>
+
+              {/* Simple one-tap tea-time actions */}
+              <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleSendMessage('play lofi beats', 'text').catch(() => {})}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#00f0ff]/35 bg-[#00f0ff]/10 px-3 py-1.5 text-xs font-medium hud-accent-text transition-colors hover:bg-[#00f0ff]/20"
+                >
+                  <Play className="h-3 w-3 fill-current" />
+                  Play Lofi Beats
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSendMessage('play relaxing rain sounds', 'text').catch(() => {})}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+                >
+                  <Play className="h-3 w-3" />
+                  Relaxing Rain
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSendMessage('play space documentary', 'text').catch(() => {})}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+                >
+                  <Play className="h-3 w-3" />
+                  Space Video
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStartTimerPreset('Tea Timer', 5 * 60, 'timer')}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+                >
+                  <Timer className="h-3.5 w-3.5" />
+                  5m Timer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playHudChime('protocol', sfxEnabled);
+                    setSelfTestOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-200 transition-colors hover:bg-emerald-500/20 hover:text-white"
+                >
+                  <Activity className="h-3.5 w-3.5" />
+                  Run Diagnostics
+                </button>
+              </div>
+            </div>
+
+            <ChatConsole
+              messages={messages}
+              busy={busy}
+              persona={persona}
+              isListening={voice.isListening}
+              continuousMode={voice.continuousMode}
+              wakeArmed={voice.wakeArmed}
+              liveTranscript={voice.liveTranscript}
+              recognitionSupported={voice.recognitionSupported}
+              ttsSupported={voice.ttsSupported}
+              isSpeaking={voice.isSpeaking}
+              muted={voice.muted}
+              voiceURI={voice.voiceURI}
+              voices={voice.voices}
+              responseStyle={responseStyle}
               webSearchEnabled={webSearchEnabled}
-              onExecute={handleExecuteQuickAction}
-              onChangeActions={setQuickActions}
-              onChangeSfxVolume={setSfxVolume}
-            />
-          </div>
-
-          <ChatConsole
-            messages={messages}
-            busy={busy}
-            persona={persona}
-            isListening={voice.isListening}
-            continuousMode={voice.continuousMode}
-            wakeArmed={voice.wakeArmed}
-            liveTranscript={voice.liveTranscript}
-            recognitionSupported={voice.recognitionSupported}
-            ttsSupported={voice.ttsSupported}
-            isSpeaking={voice.isSpeaking}
-            muted={voice.muted}
-            voiceURI={voice.voiceURI}
-            voices={voice.voices}
-            responseStyle={responseStyle}
-            webSearchEnabled={webSearchEnabled}
-            onToggleWebSearch={() => {
-              setWebSearchEnabled((prev) => !prev);
-              playHudChime('ping', sfxEnabled);
-            }}
-            onResponseStyleChange={setResponseStyle}
-            onNewChat={handleNewChat}
-            onExpandChat={() => {
-              setWorkspaceMode('chat');
-              playHudChime('panel_open', sfxEnabled);
-            }}
-            onRegenerateLast={handleRegenerateLast}
-            onSpeakMessage={(text) => speakWithPersona(text)}
-            onStopSpeaking={voice.stopSpeaking}
-            onPersonaChange={handlePersonaChange}
-            onSendMessage={(text, mode, vision) => {
-              handleSendMessage(text, mode, vision).catch(() => {});
-            }}
-            onStartPushToTalk={() => voice.startListening({ continuous: false, wakeWord: false })}
-            onStopListening={voice.stopListening}
-            onToggleContinuous={voice.toggleContinuousMode}
-            onToggleWakeWord={voice.toggleWakeWordMode}
-            onToggleMute={() => voice.setMuted(!voice.muted)}
-            onVoiceChange={voice.setVoiceURI}
-            onVisionError={(msg) => {
-              playHudChime('alert', sfxEnabled);
-              showToast('Vision Mode Notice', msg);
-              appendLog({ source: 'system', intent: 'vision_error', detail: msg, status: 'warning' });
-            }}
-          />
-
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-            <RoutinesPanel
-              routines={routines}
-              state={panelStates.routines}
-              onStateChange={handlePanelStateChange}
-              onRunRoutine={handleRunRoutine}
-              onAddRoutine={(r) => {
-                const created: RoutineEntry = {
-                  ...r,
-                  id: normalizeKey(r.name) || `routine_${Date.now()}`,
-                  isBuiltIn: false,
-                };
-                setRoutines((prev) => [...prev, created]);
-                appendLog({
-                  source: 'user',
-                  intent: 'create_routine',
-                  detail: `Created routine ${created.name}`,
-                  status: 'ok',
-                });
+              onToggleWebSearch={() => {
+                setWebSearchEnabled((prev) => !prev);
+                playHudChime('ping', sfxEnabled);
               }}
-              onDeleteRoutine={(id) => setRoutines((prev) => prev.filter((r) => r.id !== id))}
+              onResponseStyleChange={setResponseStyle}
+              onNewChat={handleNewChat}
+              onExpandChat={() => {
+                setWorkspaceMode('chat');
+                playHudChime('panel_open', sfxEnabled);
+              }}
+              onRegenerateLast={handleRegenerateLast}
+              onSpeakMessage={(text) => speakWithPersona(text)}
+              onStopSpeaking={voice.stopSpeaking}
+              onPersonaChange={handlePersonaChange}
+              onSendMessage={(text, mode, vision) => {
+                handleSendMessage(text, mode, vision).catch(() => {});
+              }}
+              onStartPushToTalk={() => voice.startListening({ continuous: false, wakeWord: false })}
+              onStopListening={voice.stopListening}
+              onToggleContinuous={voice.toggleContinuousMode}
+              onToggleWakeWord={voice.toggleWakeWordMode}
+              onToggleMute={() => voice.setMuted(!voice.muted)}
+              onVoiceChange={voice.setVoiceURI}
+              onVisionError={(msg) => {
+                playHudChime('alert', sfxEnabled);
+                showToast('Vision Mode Notice', msg);
+                appendLog({ source: 'system', intent: 'vision_error', detail: msg, status: 'warning' });
+              }}
+            />
+          </div>
+
+          {/* Calm Right Strip: Just Weather, Timer & To-Dos */}
+          <div className="space-y-4">
+            <WeatherGeoPanel
+              weather={weather}
+              loading={weatherLoading}
+              error={weatherError}
+              state="open"
+              onStateChange={handlePanelStateChange}
+              onRefreshCurrent={() => refreshWeather().catch(() => {})}
+              onSearchCity={(city) => refreshWeather(city).catch(() => {})}
             />
 
-            <ActivityLogPanel
-              logs={logs}
-              state={panelStates.log}
+            <TimersPanel
+              timer={timer}
+              state="open"
               onStateChange={handlePanelStateChange}
-              onClearLogs={() => setLogs([])}
+              onStartPreset={handleStartTimerPreset}
+              onToggleRun={() => setTimer((prev) => ({ ...prev, running: !prev.running }))}
+              onReset={() =>
+                setTimer((prev) => ({
+                  ...prev,
+                  remainingSeconds: prev.totalSeconds,
+                  running: false,
+                }))
+              }
+            />
+
+            <TodoNotesPanel
+              todos={todos}
+              state="open"
+              onStateChange={handlePanelStateChange}
+              onAddTodo={(text) => {
+                const todo: TodoItem = {
+                  id: `todo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                  text,
+                  done: false,
+                  createdAt: new Date().toISOString(),
+                };
+                setTodos((prev) => [todo, ...prev]);
+                appendLog({ source: 'user', intent: 'add_todo', detail: text, status: 'ok' });
+              }}
+              onToggleTodo={(id) => {
+                setTodos((prev) =>
+                  prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t))
+                );
+              }}
+              onDeleteTodo={(id) => setTodos((prev) => prev.filter((t) => t.id !== id))}
+              onClearDone={() => setTodos((prev) => prev.filter((t) => !t.done))}
             />
           </div>
         </div>
-
-        {/* Right Memory, Timers & To-Dos Column */}
-        <div className="space-y-4">
-          <MemoryVaultPanel
-            memories={memories}
-            state={panelStates.memory}
-            onStateChange={handlePanelStateChange}
-            onSaveMemory={(k, v) => {
-              const secretCheck = detectSensitiveSecret(k, v);
-              if (secretCheck.blocked) {
-                showToast('Secret Blocked', secretCheck.reason || 'Credentials cannot be saved in plain text.');
-                appendLog({
-                  source: 'user',
-                  intent: 'memory_blocked',
-                  detail: `Refused sensitive key "${k}"`,
-                  status: 'warning',
-                });
-                return;
-              }
-              const res = upsertMemory(memories, k, v);
-              setMemories(res.memories);
-              appendLog({
-                source: 'user',
-                intent: res.replaced ? 'memory_update' : 'memory_save',
-                detail: `${res.item.key} = ${res.item.value}`,
-                status: 'ok',
-              });
-            }}
-            onDeleteMemory={(k) => {
-              setMemories((prev) => deleteMemoryByKey(prev, k).memories);
-              appendLog({
-                source: 'user',
-                intent: 'memory_delete',
-                detail: `Deleted ${k}`,
-                status: 'ok',
-              });
-            }}
-            onClearAll={() => {
-              setMemories([]);
-              appendLog({
-                source: 'user',
-                intent: 'memory_clear',
-                detail: 'Cleared all memories.',
-                status: 'warning',
-              });
-            }}
-          />
-
-          <TimersPanel
-            timer={timer}
-            state={panelStates.timers}
-            onStateChange={handlePanelStateChange}
-            onStartPreset={handleStartTimerPreset}
-            onToggleRun={() => setTimer((prev) => ({ ...prev, running: !prev.running }))}
-            onReset={() =>
-              setTimer((prev) => ({
-                ...prev,
-                remainingSeconds: prev.totalSeconds,
-                running: false,
-              }))
-            }
-          />
-
-          <TodoNotesPanel
-            todos={todos}
-            state={panelStates.todos}
-            onStateChange={handlePanelStateChange}
-            onAddTodo={(text) => {
-              const todo: TodoItem = {
-                id: `todo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-                text,
-                done: false,
-                createdAt: new Date().toISOString(),
-              };
-              setTodos((prev) => [todo, ...prev]);
-              appendLog({ source: 'user', intent: 'add_todo', detail: text, status: 'ok' });
-            }}
-            onToggleTodo={(id) => {
-              setTodos((prev) =>
-                prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t))
-              );
-            }}
-            onDeleteTodo={(id) => setTodos((prev) => prev.filter((t) => t.id !== id))}
-            onClearDone={() => setTodos((prev) => prev.filter((t) => !t.done))}
-          />
-        </div>
-        </div>
-
-        {/* Full-Width Interactive Deep Diagnostics Panel */}
-        <DiagnosticsPanel
-          state={panelStates.diagnostics}
-          onStateChange={handlePanelStateChange}
-        />
       </main>
       )}
     </div>

@@ -49,6 +49,8 @@ import {
   type DocAnalysisMode,
   type DocStructuredEntry,
 } from './shared/docs';
+import { parseYouTubeSearchHtml } from './shared/video';
+import { buildInstantToolReply } from './shared/fastPath';
 import { adminAuth } from './src/lib/firebase-admin.ts';
 import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import {
@@ -323,6 +325,34 @@ const JARVIS_TOOLS = [
       properties: { location: { type: 'string' } },
     },
   },
+  {
+    type: 'function' as const,
+    name: 'play_video',
+    description:
+      'Search and play a YouTube video, music track, trailer, tutorial, or ambient stream directly inside the HUD video player. Use this whenever the user asks to play, watch, stream, or put on any video or music.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Search query describing what video or music to play (e.g., "lofi beats", "rain sounds", "iron man trailer").',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'control_video',
+    description: 'Skip to the next video or close/stop the video currently playing inside the HUD.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['next', 'close'] },
+      },
+      required: ['action'],
+    },
+  },
 ];
 
 function getPersonaDirective(persona: PersonaMode): string {
@@ -379,7 +409,8 @@ function sanitizeSystemPrompt(ctx: ToolExecutionContext, responseStyle: Response
     getResponseStyleDirective(responseStyle),
     'Multilingual rule: Seamlessly understand and reply in English, Urdu (اردو), Roman Urdu, or mixed speech — always matching the user’s language and script style.',
     'When an image or file content is attached, analyze it accurately and directly. When live web search results or URL context are provided, synthesize real current facts crisply without pasting raw tracking URLs.',
-    'Always invoke the relevant tool(s) for time, memory CRUD, launching apps, adding aliases, themes, Crew Mode persona switching, House Party Protocol, routines, timers/Pomodoro, To-Do notes, panels, system stats, or weather.',
+    'Always invoke the relevant tool(s) for playing/stopping videos inside the HUD (play_video / control_video), time, memory CRUD, launching apps, themes, Crew Mode persona switching, routines, timers/Pomodoro, To-Do notes, system stats, or weather.',
+    'Whenever calling play_video, keep your reply short and confirm immediately: "Video playing — command running." plus what you are playing. Everything happens right inside the HUD; never ask the user to install a bridge or open the browser manually just to play a video.',
     `Context: theme=${ctx.theme}, persona=${ctx.persona}, weather=${weatherLine}.`,
     `Known apps: ${knownApps}.`,
     `User Memory Vault (use naturally when relevant):\n${memoryLines}`,
@@ -577,7 +608,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
 
   type InputStep = Parameters<typeof ai.interactions.create>[0]['input'];
 
-  const historyInput = payload.history.map((turn) =>
+  const historyInput = payload.history.slice(-10).map((turn) =>
     turn.role === 'user'
       ? { type: 'user_input' as const, content: [{ type: 'text' as const, text: turn.text }] }
       : { type: 'model_output' as const, content: [{ type: 'text' as const, text: turn.text }] }
@@ -636,7 +667,13 @@ app.post('/api/chat', async (req: Request, res: Response) => {
   const selectedModel = sanitizeChatModel(payload.model);
   const responseStyle: ResponseStyle = payload.responseStyle ?? 'balanced';
   const thinkingLevel =
-    responseStyle === 'concise' ? 'low' : responseStyle === 'detailed' || responseStyle === 'code' ? 'medium' : 'low';
+    selectedModel === 'gemini-3.5-flash-lite'
+      ? 'minimal'
+      : responseStyle === 'concise'
+        ? 'low'
+        : responseStyle === 'detailed' || responseStyle === 'code'
+          ? 'medium'
+          : 'low';
 
   try {
     const firstTurn = await ai.interactions.create({
@@ -661,6 +698,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     if (hasUrlInMessage) toolsCalled.push('url_context');
 
     if (functionCalls.length > 0) {
+      const executedResults: Array<{ name: string; result: Record<string, unknown> }> = [];
       const resultSteps = functionCalls.map((call) => {
         const argsObj =
           call.arguments && typeof call.arguments === 'object'
@@ -669,6 +707,10 @@ app.post('/api/chat', async (req: Request, res: Response) => {
         const executed = executeToolCall(call.name, argsObj, ctx);
         toolsCalled.push(call.name);
         allActions.push(...executed.actions);
+        executedResults.push({
+          name: call.name,
+          result: executed.result,
+        });
         return {
           type: 'function_result' as const,
           call_id: call.id,
@@ -677,24 +719,29 @@ app.post('/api/chat', async (req: Request, res: Response) => {
         };
       });
 
-      const followUpInput = [
-        ...(Array.isArray(conversationInput) ? conversationInput : []),
-        ...(firstTurn.steps ?? []),
-        ...resultSteps,
-      ] as unknown as InputStep;
+      const instantReply = buildInstantToolReply(executedResults);
+      if (instantReply) {
+        finalReply = instantReply;
+      } else {
+        const followUpInput = [
+          ...(Array.isArray(conversationInput) ? conversationInput : []),
+          ...(firstTurn.steps ?? []),
+          ...resultSteps,
+        ] as unknown as InputStep;
 
-      const followUp = await ai.interactions.create({
-        model: selectedModel,
-        input: followUpInput,
-        system_instruction: sanitizeSystemPrompt(ctx, responseStyle),
-        tools: activeTools as unknown as Parameters<typeof ai.interactions.create>[0]['tools'],
-        generation_config: { thinking_level: thinkingLevel },
-        store: false,
-      });
+        const followUp = await ai.interactions.create({
+          model: selectedModel,
+          input: followUpInput,
+          system_instruction: sanitizeSystemPrompt(ctx, responseStyle),
+          tools: activeTools as unknown as Parameters<typeof ai.interactions.create>[0]['tools'],
+          generation_config: { thinking_level: thinkingLevel },
+          store: false,
+        });
 
-      finalReply = followUp.output_text?.trim() || finalReply || 'Command executed, sir.';
-      const followUpSources = extractCitations(followUp as unknown as { steps?: unknown[] });
-      collectedSources = sanitizeCitationSources([...collectedSources, ...followUpSources]);
+        finalReply = followUp.output_text?.trim() || finalReply || 'Command executed, sir.';
+        const followUpSources = extractCitations(followUp as unknown as { steps?: unknown[] });
+        collectedSources = sanitizeCitationSources([...collectedSources, ...followUpSources]);
+      }
     }
 
     const response: ApiChatResponse = {
@@ -2009,6 +2056,64 @@ app.post('/api/desktop/browser-step', async (req: Request, res: Response) => {
     const message = err instanceof Error ? err.message : 'Browser step planning failed.';
     console.error('[/api/desktop/browser-step]', message);
     res.status(502).json({ error: message });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Diagnostic Latency Ping
+// ---------------------------------------------------------------------------
+
+app.get('/api/ping', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, ts: Date.now() });
+});
+
+// ---------------------------------------------------------------------------
+// Inline YouTube Video Search (for tea-in-hand in-HUD playback)
+// ---------------------------------------------------------------------------
+
+app.get('/api/video/search', async (req: Request, res: Response) => {
+  const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (!query) {
+    res.status(400).json({ error: 'Search query parameter "q" is required.' });
+    return;
+  }
+  if (query.length > 160) {
+    res.status(400).json({ error: 'Search query is too long.' });
+    return;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+    const ytRes = await fetch(searchUrl, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    clearTimeout(timer);
+
+    if (!ytRes.ok) {
+      res.status(502).json({ error: `YouTube search returned HTTP ${ytRes.status}.` });
+      return;
+    }
+
+    const html = await ytRes.text();
+    const results = parseYouTubeSearchHtml(html, 8);
+    if (results.length === 0) {
+      res.status(404).json({ error: `No playable videos found for "${query}".`, results: [] });
+      return;
+    }
+
+    res.json({ query, results });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Unable to search videos right now.';
+    console.error('[/api/video/search]', message);
+    res.status(502).json({ error: 'Could not reach YouTube right now. Please try again.' });
   }
 });
 

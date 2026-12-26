@@ -9,16 +9,16 @@ export interface ChatModelOption {
 
 export const CHAT_MODELS: ChatModelOption[] = [
   {
-    id: 'gemini-helium',
-    label: 'Helium',
-    tagline: 'Daily driver · reasoning & tools',
-    speed: 'Balanced',
-  },
-  {
     id: 'gemini-3.5-flash-lite',
     label: 'Flash Lite',
     tagline: 'Instant replies · low latency',
     speed: 'Ultra-fast',
+  },
+  {
+    id: 'gemini-helium',
+    label: 'Helium',
+    tagline: 'Deeper reasoning · slower',
+    speed: 'Balanced',
   },
 ];
 
@@ -28,7 +28,7 @@ export function sanitizeChatModel(value: unknown): ChatModelId {
   if (typeof value === 'string' && ALLOWED_CHAT_MODEL_IDS.has(value as ChatModelId)) {
     return value as ChatModelId;
   }
-  return 'gemini-helium';
+  return 'gemini-3.5-flash-lite';
 }
 
 export interface EmbeddableItem {

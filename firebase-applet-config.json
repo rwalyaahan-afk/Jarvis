@@ -3,6 +3,7 @@
   "appId": "1:57920761820:web:d6e5346d27cbcbd8c66919",
   "apiKey": "AIzaSyB5BBdX3BmURiXFmtJNbUjn-bXl0UldLyA",
   "authDomain": "lithe-cedar-s3zd3.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-jarvis-80cc60b0-45fa-48a6-8517-c0b0814d4c75",
   "storageBucket": "lithe-cedar-s3zd3.firebasestorage.app",
   "messagingSenderId": "57920761820",
   "measurementId": "",

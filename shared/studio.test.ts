@@ -13,8 +13,8 @@ import {
 test('sanitizeChatModel allows only free-tier configured models', () => {
   assert.equal(sanitizeChatModel('gemini-helium'), 'gemini-helium');
   assert.equal(sanitizeChatModel('gemini-3.5-flash-lite'), 'gemini-3.5-flash-lite');
-  assert.equal(sanitizeChatModel('gemini-4-carbon'), 'gemini-helium');
-  assert.equal(sanitizeChatModel(undefined), 'gemini-helium');
+  assert.equal(sanitizeChatModel('gemini-4-carbon'), 'gemini-3.5-flash-lite');
+  assert.equal(sanitizeChatModel(undefined), 'gemini-3.5-flash-lite');
 });
 
 test('cosineSimilarity handles identical, orthogonal, opposite, and empty vectors', () => {

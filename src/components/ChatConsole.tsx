@@ -13,6 +13,7 @@ import {
   Radio,
   RotateCcw,
   Send,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Volume2,
@@ -69,12 +70,12 @@ interface ChatConsoleProps {
 }
 
 const EXAMPLE_COMMANDS = [
+  'Play lofi beats',
+  'Play relaxing rain',
+  'Play space documentary',
+  'Set a 5 minute timer',
+  "What's the weather?",
   'What time is it?',
-  'Open YouTube and Spotify',
-  'Switch to Ultron mode',
-  'Activate Gaming Mode',
-  'Mera favorite game GTA V yaad rakho',
-  'Activate House Party Protocol',
 ];
 
 function renderActionReceipts(actions: JarvisClientAction[]) {
@@ -213,6 +214,7 @@ export function ChatConsole({
     previewUrl: string;
   } | null>(null);
   const [capturing, setCapturing] = useState(false);
+  const [showOptions, setShowOptions] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -266,7 +268,7 @@ export function ChatConsole({
 
   return (
     <div className="hud-panel flex flex-col rounded-md">
-      {/* Voice, Wake Word & TTS Toolbar */}
+      {/* Clean Voice Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
@@ -274,9 +276,9 @@ export function ChatConsole({
             onClick={isListening && !continuousMode && !wakeArmed ? onStopListening : onStartPushToTalk}
             disabled={!recognitionSupported}
             aria-label={
-              isListening && !continuousMode && !wakeArmed ? 'Stop voice input' : 'Push to talk'
+              isListening && !continuousMode && !wakeArmed ? 'Stop voice input' : 'Speak to JARVIS'
             }
-            className={`inline-flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 ${
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 ${
               isListening && !continuousMode && !wakeArmed
                 ? 'border-rose-400/60 bg-rose-500/20 text-rose-100'
                 : 'border-white/20 bg-white/10 hud-accent-text hover:bg-white/15'
@@ -287,22 +289,7 @@ export function ChatConsole({
             ) : (
               <Mic className="h-3.5 w-3.5" />
             )}
-            {isListening && !continuousMode && !wakeArmed ? 'Stop Mic' : 'Push to Talk'}
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleContinuous}
-            disabled={!recognitionSupported}
-            aria-pressed={continuousMode}
-            className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 ${
-              continuousMode
-                ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
-                : 'border-white/15 bg-slate-950/60 text-slate-300 hover:bg-white/10'
-            }`}
-          >
-            <Radio className="h-3.5 w-3.5" />
-            Continuous
+            {isListening && !continuousMode && !wakeArmed ? 'Stop' : 'Speak'}
           </button>
 
           <button
@@ -310,7 +297,7 @@ export function ChatConsole({
             onClick={onToggleWakeWord}
             disabled={!recognitionSupported}
             aria-pressed={wakeArmed}
-            className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 ${
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 ${
               wakeArmed
                 ? 'border-amber-400/60 bg-amber-500/20 text-amber-100'
                 : 'border-white/15 bg-slate-950/60 text-slate-300 hover:bg-white/10'
@@ -319,116 +306,146 @@ export function ChatConsole({
             <Sparkles className="h-3.5 w-3.5" />
             Hey JARVIS
           </button>
-        </div>
 
-        <div className="flex items-center gap-2">
-          {ttsSupported && (
-            <>
-              <label htmlFor="voice-picker" className="sr-only">
-                Select speech synthesis voice
-              </label>
-              <select
-                id="voice-picker"
-                value={voiceURI}
-                onChange={(e) => onVoiceChange(e.target.value)}
-                className="max-w-[140px] rounded border border-white/15 bg-slate-950/80 px-2 py-1 text-[11px] text-slate-100 focus:outline-none"
-              >
-                {voices.length === 0 ? (
-                  <option value="">Default Voice</option>
-                ) : (
-                  voices.map((v, index) => (
-                    <option key={`${v.voiceURI}::${v.lang}::${index}`} value={v.voiceURI}>
-                      {v.name} ({v.lang})
-                    </option>
-                  ))
-                )}
-              </select>
-
-              <button
-                type="button"
-                onClick={onToggleMute}
-                aria-label={muted ? 'Unmute voice responses' : 'Mute voice responses'}
-                className={`flex h-7 w-7 items-center justify-center rounded border transition-colors ${
-                  muted
-                    ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
-                    : 'border-white/15 bg-slate-950/70 hud-accent-text hover:bg-white/10'
-                }`}
-              >
-                {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Crew Mode & Focus Controls Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-slate-950/40 px-4 py-1.5">
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="mr-1 font-mono text-[10px] uppercase tracking-wider text-slate-400">
-            Crew Mode
-          </span>
-          {(['jarvis', 'study_buddy', 'roast', 'ultron'] as PersonaMode[]).map((p) => (
-            <button
-              key={p}
-              type="button"
-              onClick={() => onPersonaChange(p)}
-              aria-pressed={persona === p}
-              className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                persona === p
-                  ? 'hud-accent-btn font-semibold'
-                  : 'text-slate-400 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              {PERSONA_LABELS[p]}
-            </button>
-          ))}
+          <button
+            type="button"
+            onClick={onToggleContinuous}
+            disabled={!recognitionSupported}
+            aria-pressed={continuousMode}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 ${
+              continuousMode
+                ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
+                : 'border-white/15 bg-slate-950/60 text-slate-300 hover:bg-white/10'
+            }`}
+          >
+            <Radio className="h-3.5 w-3.5" />
+            Hands-Free
+          </button>
         </div>
 
         <div className="flex items-center gap-1.5">
-          {onResponseStyleChange && (
-            <>
-              <label htmlFor="hud-response-style" className="sr-only">
-                Response style
-              </label>
-              <select
-                id="hud-response-style"
-                value={responseStyle}
-                onChange={(e) => onResponseStyleChange(e.target.value as ResponseStyle)}
-                className="rounded border border-white/15 bg-slate-950/80 px-2 py-0.5 text-[11px] text-slate-200 focus:outline-none"
-              >
-                {(['concise', 'balanced', 'detailed', 'eli5', 'code'] as ResponseStyle[]).map((s) => (
-                  <option key={s} value={s}>
-                    Style: {RESPONSE_STYLE_META[s].label}
-                  </option>
-                ))}
-              </select>
-            </>
-          )}
-          {onNewChat && (
+          {ttsSupported && (
             <button
               type="button"
-              onClick={onNewChat}
-              title="Start new conversation"
-              aria-label="New conversation"
-              className="inline-flex h-6 w-6 items-center justify-center rounded border border-white/15 bg-slate-950/70 text-slate-300 hover:bg-white/10 hover:text-white"
+              onClick={onToggleMute}
+              aria-label={muted ? 'Unmute voice responses' : 'Mute voice responses'}
+              className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 text-xs transition-colors ${
+                muted
+                  ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                  : 'border-white/15 bg-slate-950/70 hud-accent-text hover:bg-white/10'
+              }`}
             >
-              <MessageSquarePlus className="h-3.5 w-3.5" />
+              {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
             </button>
           )}
-          {onExpandChat && (
-            <button
-              type="button"
-              onClick={onExpandChat}
-              title="Open full-screen Chat workspace"
-              aria-label="Expand to full Chat workspace"
-              className="inline-flex h-6 items-center gap-1 rounded border border-white/15 bg-slate-950/70 px-2 text-[10px] font-medium hud-accent-text hover:bg-white/10"
-            >
-              <Maximize2 className="h-3 w-3" />
-              Focus
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setShowOptions((prev) => !prev)}
+            aria-expanded={showOptions}
+            aria-label="Toggle chat options"
+            className={`inline-flex h-8 items-center gap-1 rounded-md border px-2.5 text-xs transition-colors ${
+              showOptions
+                ? 'border-white/30 bg-white/15 text-white'
+                : 'border-white/15 bg-slate-950/70 text-slate-300 hover:bg-white/10'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Options</span>
+          </button>
         </div>
       </div>
+
+      {/* Collapsible Secondary Controls */}
+      {showOptions && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-slate-950/50 px-4 py-2">
+          <div className="flex flex-wrap items-center gap-1">
+            {(['jarvis', 'study_buddy', 'roast', 'ultron'] as PersonaMode[]).map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => onPersonaChange(p)}
+                aria-pressed={persona === p}
+                className={`rounded px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  persona === p
+                    ? 'hud-accent-btn font-semibold'
+                    : 'text-slate-400 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                {PERSONA_LABELS[p]}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {ttsSupported && (
+              <>
+                <label htmlFor="voice-picker" className="sr-only">
+                  Select speech synthesis voice
+                </label>
+                <select
+                  id="voice-picker"
+                  value={voiceURI}
+                  onChange={(e) => onVoiceChange(e.target.value)}
+                  className="max-w-[150px] rounded border border-white/15 bg-slate-950/80 px-2 py-1 text-[11px] text-slate-100 focus:outline-none"
+                >
+                  {voices.length === 0 ? (
+                    <option value="">Default Voice</option>
+                  ) : (
+                    voices.map((v, index) => (
+                      <option key={`${v.voiceURI}::${v.lang}::${index}`} value={v.voiceURI}>
+                        {v.name} ({v.lang})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </>
+            )}
+            {onResponseStyleChange && (
+              <>
+                <label htmlFor="hud-response-style" className="sr-only">
+                  Response style
+                </label>
+                <select
+                  id="hud-response-style"
+                  value={responseStyle}
+                  onChange={(e) => onResponseStyleChange(e.target.value as ResponseStyle)}
+                  className="rounded border border-white/15 bg-slate-950/80 px-2 py-1 text-[11px] text-slate-200 focus:outline-none"
+                >
+                  {(['concise', 'balanced', 'detailed', 'eli5', 'code'] as ResponseStyle[]).map((s) => (
+                    <option key={s} value={s}>
+                      {RESPONSE_STYLE_META[s].label}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+            {onNewChat && (
+              <button
+                type="button"
+                onClick={onNewChat}
+                title="Start new conversation"
+                aria-label="New conversation"
+                className="inline-flex h-7 items-center gap-1 rounded border border-white/15 bg-slate-950/70 px-2 text-[11px] text-slate-300 hover:bg-white/10 hover:text-white"
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5" />
+                New
+              </button>
+            )}
+            {onExpandChat && (
+              <button
+                type="button"
+                onClick={onExpandChat}
+                title="Open full-screen Chat"
+                aria-label="Expand to full Chat workspace"
+                className="inline-flex h-7 items-center gap-1 rounded border border-white/15 bg-slate-950/70 px-2 text-[11px] font-medium hud-accent-text hover:bg-white/10"
+              >
+                <Maximize2 className="h-3 w-3" />
+                Full
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Live Speech Transcript */}
       {(isListening || liveTranscript) && (
@@ -673,8 +690,8 @@ export function ChatConsole({
           type="text"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder="English, Urdu, Roman Urdu, or ask about a snapshot..."
-          className="min-w-0 flex-1 rounded-md border border-white/20 bg-slate-950/80 px-3.5 py-2 text-sm text-white placeholder:text-slate-500 focus:border-white/45 focus:outline-none"
+          placeholder="Ask anything or say 'play lofi beats'..."
+          className="min-w-0 flex-1 rounded-md border border-white/20 bg-slate-950/80 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-white/45 focus:outline-none"
         />
         <button
           type="submit"

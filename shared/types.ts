@@ -135,6 +135,8 @@ export type JarvisClientAction =
   | { type: 'DELETE_TODO'; id: string; text: string }
   | { type: 'REFRESH_SYSTEM_STATS' }
   | { type: 'REFRESH_WEATHER'; query?: string }
+  | { type: 'PLAY_VIDEO'; query: string }
+  | { type: 'CONTROL_VIDEO'; action: 'close' | 'next' }
   | { type: 'ADD_LOG'; entry: Omit<LogEntry, 'id' | 'timestamp'> };
 
 export interface ChatTurnMessage {

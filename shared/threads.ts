@@ -36,7 +36,7 @@ export interface PromptTemplate {
 }
 
 export const WELCOME_MESSAGE_TEXT =
-  'All systems are online. Use me like your daily AI — ask anything, paste code, drop images or text files, toggle live Web search, switch styles (Concise / Balanced / Detailed / ELI5 / Code), or open **Chat** for full-screen focus with saved history.';
+  'Online and ready whenever you are. Just say or type **play lofi beats** (or anything you want to watch), set a timer, check the weather, or ask me a question — everything runs right here in the HUD.';
 
 export const RESPONSE_STYLE_META: Record<
   ResponseStyle,

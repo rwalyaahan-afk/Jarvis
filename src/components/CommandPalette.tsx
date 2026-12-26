@@ -32,7 +32,7 @@ interface CommandPaletteProps {
   open: boolean;
   apps: AppEntry[];
   onClose: () => void;
-  onSwitchMode: (mode: 'hud' | 'chat' | 'intel' | 'workshop') => void;
+  onSwitchMode: (mode: 'hud' | 'chat' | 'workshop') => void;
   onNewChat?: () => void;
   onToggleHighContrast?: () => void;
   onToggleAutoSpeak?: () => void;
@@ -103,15 +103,6 @@ export function CommandPalette({
             },
           ]
         : []),
-      {
-        id: 'mode-intel',
-        group: 'Workspaces',
-        label: 'Open Tactical Intel Hub',
-        hint: 'Live Web / Think / Code',
-        keywords: 'intel briefing search research code lab deep think orbit suit',
-        icon: Radio,
-        onSelect: () => onSwitchMode('intel'),
-      },
       {
         id: 'mode-workshop',
         group: 'Workspaces',
